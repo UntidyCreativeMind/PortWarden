@@ -17,21 +17,55 @@ Without Portainer, the same file works with `docker compose up -d`.
 
 PortWarden generates its own SSH key on first start and keeps it in its data volume. To let it connect to the host:
 
-1. In PortWarden, go to **Settings** and copy the **PortWarden Public Key**.
-2. On the host, create a dedicated non-root user, authorize that key, and allow the user to run only `ufw` and `ss` through sudo:
+1. In PortWarden, go to **Settings** and copy the **authorized_keys Line**. It is PortWarden's public key with the restrictions from step 2b already filled in, including the address range of PortWarden's own Docker network.
+2. On the host, set up a dedicated user that can run only the exact commands PortWarden needs. This takes three layers, so a leaked key can do no more than change single-port UFW rules.
+
+   **a. Create the user and install the command wrapper.** The wrapper is the only thing the key is allowed to run. It rejects anything that isn't one of PortWarden's own commands.
 
 ```bash
 sudo adduser --disabled-password --gecos "" portwarden
+
+sudo tee /usr/local/bin/portwarden-ssh > /dev/null <<'EOF'
+#!/bin/sh
+# Forced command for PortWarden's SSH key: runs only PortWarden's own commands.
+cmd="$SSH_ORIGINAL_COMMAND"
+deny() { echo "portwarden-ssh: command not allowed" >&2; exit 1; }
+# Plain letters, digits, spaces, '/' and '-' only: no newlines, quotes or shell syntax
+case "$cmd" in
+  ""|*[!a-z0-9/\ -]*) deny ;;
+esac
+printf '%s\n' "$cmd" | grep -Eqx 'sudo -n (ss -tulpn|ufw status numbered|ufw allow [0-9]{1,5}(/(tcp|udp))?|ufw --force delete [0-9]{1,6})' || deny
+exec $cmd
+EOF
+sudo chmod 755 /usr/local/bin/portwarden-ssh
+```
+
+   **b. Authorize the key, restricted to that wrapper.** The line you copied starts with `restrict`, which turns off shells, terminals, and port forwarding, so the key can't be used to tunnel into services bound to `127.0.0.1`. `command=` makes the key run only the wrapper. `from=` limits which addresses can use the key, and PortWarden fills it in from its own Docker network. If PortWarden runs on a different machine than the one it manages, change `from=` to that machine's IP.
+
+```bash
 sudo mkdir -p /home/portwarden/.ssh
-echo 'PASTE-THE-PUBLIC-KEY-HERE' | sudo tee /home/portwarden/.ssh/authorized_keys
+echo 'PASTE-THE-AUTHORIZED-KEYS-LINE-HERE' \
+  | sudo tee /home/portwarden/.ssh/authorized_keys
 sudo chown -R portwarden:portwarden /home/portwarden/.ssh
 sudo chmod 700 /home/portwarden/.ssh && sudo chmod 600 /home/portwarden/.ssh/authorized_keys
+```
 
-# Add with: sudo visudo -f /etc/sudoers.d/portwarden
-portwarden ALL=(ALL) NOPASSWD: /usr/sbin/ufw, /usr/bin/ss, /usr/sbin/ss
+   **c. Allow only the exact sudo commands.** Open the file with `sudo visudo -f /etc/sudoers.d/portwarden` and add:
+
+```
+Cmnd_Alias PORTWARDEN = /usr/bin/ss -tulpn, /usr/sbin/ss -tulpn, \
+                        /usr/sbin/ufw status numbered, \
+                        /usr/sbin/ufw allow *, /usr/sbin/ufw --force delete *
+portwarden ALL=(root) NOPASSWD: PORTWARDEN
 ```
 
 `ss` is at `/usr/bin/ss` on Ubuntu/Debian and `/usr/sbin/ss` on some other distros. Listing both is harmless. Check yours with `command -v ss`.
+
+Don't shorten this to a bare `/usr/sbin/ufw, /usr/bin/ss`. That lets the user run them with *any* arguments as root: `ss -D <file>` overwrites any file on the host, `ss -K` kills connections, and `ufw disable` or `ufw reset` wipes the firewall.
+
+If PortWarden shows `All configured authentication methods failed`, run `sudo grep portwarden /var/log/auth.log | tail -5` on the host. A line saying `not from a permitted host (host=…)` shows the address PortWarden really connects from. Put that address's range in `from=`.
+
+If PortWarden shows `command not allowed` or `Permission denied` after an update, the update needs a new command. Check this section for the current wrapper and sudoers lines.
 
 3. Back in Settings, set the Host IP to the server's LAN address (for example `192.168.1.3`), set the SSH username to `portwarden`, leave the key path as the generated key, and save. The Docker bridge address (`172.17.0.1`) is often blocked by UFW.
 

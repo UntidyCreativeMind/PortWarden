@@ -1,7 +1,7 @@
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import db, { EDITABLE_SETTINGS } from '../database.js';
-import sshService, { ruleProtocols, getManagedPublicKey, MANAGED_KEY_PATH } from '../services/ssh.js';
+import sshService, { ruleProtocols, getManagedPublicKey, getAuthorizedKeyLine, MANAGED_KEY_PATH } from '../services/ssh.js';
 import dockerService from '../services/docker.js';
 import {
     hashPassword, verifyPassword, needsRehash, MIN_PASSWORD_LENGTH,
@@ -87,6 +87,7 @@ router.get('/settings', authenticate, (req, res) => {
         ssh_password_set: !!settings.ssh_password,
         ssh_host_fingerprint: settings.ssh_host_fingerprint || null,
         ssh_public_key: getManagedPublicKey(),
+        ssh_authorized_line: getAuthorizedKeyLine(),
         managed_key_path: MANAGED_KEY_PATH
     });
 });
@@ -109,16 +110,25 @@ router.post('/settings', authenticate, (req, res) => {
         updates.ssh_password = '';
     }
 
+    // The saved password belongs to the old host. Never send it to a new one, or a stolen
+    // session could point PortWarden at an attacker's server and collect it there.
+    const hostChanged = updates.host_ip !== undefined && updates.host_ip !== current.host_ip;
+    let passwordCleared = false;
+    if (hostChanged && updates.ssh_password === undefined && current.ssh_password) {
+        updates.ssh_password = '';
+        passwordCleared = true;
+    }
+
     for (const [key, value] of Object.entries(updates)) {
         db.updateSetting(key, value);
     }
 
     // A different host means a different host key; re-pin on next connection
-    if (updates.host_ip !== undefined && updates.host_ip !== current.host_ip) {
+    if (hostChanged) {
         db.updateSetting('ssh_host_fingerprint', '');
     }
 
-    res.json({ success: true });
+    res.json({ success: true, passwordCleared });
 });
 
 router.post('/settings/reset-host-key', authenticate, (req, res) => {
@@ -327,8 +337,10 @@ router.post('/restore', authenticate, (req, res) => {
                 settingsRestored = true;
             }
         }
+        // Same rule as saving settings: a new host gets a fresh host key and no saved password
         if (db.getSettings().host_ip !== current.host_ip) {
             db.updateSetting('ssh_host_fingerprint', '');
+            db.updateSetting('ssh_password', '');
         }
     }
 

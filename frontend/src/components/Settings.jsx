@@ -13,7 +13,7 @@ const Settings = () => {
     const [passwordSet, setPasswordSet] = useState(false);
     const [clearPassword, setClearPassword] = useState(false);
     const [hostFingerprint, setHostFingerprint] = useState(null);
-    const [managedKey, setManagedKey] = useState({ publicKey: null, path: '' });
+    const [managedKey, setManagedKey] = useState({ publicKey: null, authorizedLine: null, path: '' });
     const [copied, setCopied] = useState(false);
 
     const [passwordForm, setPasswordForm] = useState({ currentPassword: '', newPassword: '', confirm: '' });
@@ -33,11 +33,11 @@ const Settings = () => {
     const fetchSettings = async () => {
         try {
             const res = await api.get('/settings');
-            const { ssh_password_set, ssh_host_fingerprint, ssh_public_key, managed_key_path, ...rest } = res.data;
+            const { ssh_password_set, ssh_host_fingerprint, ssh_public_key, ssh_authorized_line, managed_key_path, ...rest } = res.data;
             setSettings(prev => ({ ...prev, ...rest, ssh_password: '' }));
             setPasswordSet(ssh_password_set);
             setHostFingerprint(ssh_host_fingerprint);
-            setManagedKey({ publicKey: ssh_public_key, path: managed_key_path });
+            setManagedKey({ publicKey: ssh_public_key, authorizedLine: ssh_authorized_line, path: managed_key_path });
             setClearPassword(false);
         } catch (err) {
             console.error(err);
@@ -62,8 +62,10 @@ const Settings = () => {
         setLoading(true);
 
         try {
-            await api.post('/settings', { ...settings, clear_ssh_password: clearPassword });
-            showResult(true, 'Settings saved successfully!');
+            const res = await api.post('/settings', { ...settings, clear_ssh_password: clearPassword });
+            showResult(true, res.data.passwordCleared
+                ? 'Settings saved. The host changed, so the saved SSH password was removed. Enter it again if this host uses one.'
+                : 'Settings saved successfully!');
             fetchSettings();
         } catch (err) {
             showResult(false, err.response?.data?.error || 'Failed to save settings.');
@@ -75,7 +77,7 @@ const Settings = () => {
     // navigator.clipboard only exists over HTTPS/localhost, so fall back to selecting the text
     const handleCopyKey = async () => {
         try {
-            await navigator.clipboard.writeText(managedKey.publicKey);
+            await navigator.clipboard.writeText(managedKey.authorizedLine || managedKey.publicKey);
         } catch {
             publicKeyRef.current?.select();
             document.execCommand('copy');
@@ -273,20 +275,23 @@ const Settings = () => {
 
                         {managedKey.publicKey && (
                             <div className="input-group">
-                                <label>PortWarden Public Key</label>
+                                <label>authorized_keys Line</label>
                                 <textarea
                                     ref={publicKeyRef}
                                     className="text-input public-key"
-                                    value={managedKey.publicKey}
+                                    value={managedKey.authorizedLine || managedKey.publicKey}
                                     readOnly
-                                    rows={3}
+                                    rows={4}
                                     onFocus={(e) => e.target.select()}
                                 />
                                 <button type="button" className="btn-outline btn-small" style={{ marginTop: '0.5rem' }} onClick={handleCopyKey}>
                                     <Copy size={14} /> {copied ? 'Copied!' : 'Copy'}
                                 </button>
                                 <p className="input-hint">
-                                    Add this line to <code>~/.ssh/authorized_keys</code> of the SSH user on the host.
+                                    Put this line in <code>~/.ssh/authorized_keys</code> of the SSH user on the host. It lets
+                                    PortWarden's key run only the <code>portwarden-ssh</code> wrapper from the README, with no
+                                    shell or port forwarding, and only from this container's network. If PortWarden manages a
+                                    different machine than the one it runs on, change <code>from=</code> to this machine's IP.
                                 </p>
                             </div>
                         )}

@@ -1,6 +1,7 @@
 import ssh2 from 'ssh2';
 import db, { dataDir } from '../database.js';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { parsePort, parseRuleId, PROTOCOLS } from '../security.js';
 
@@ -35,6 +36,36 @@ export const getManagedPublicKey = () => {
     } catch {
         return null;
     }
+};
+
+// Where the host-side wrapper lives (see README); the key may run nothing else
+export const SSH_WRAPPER_PATH = '/usr/local/bin/portwarden-ssh';
+
+// The address ranges this container's SSH connections come from, for authorized_keys' from=.
+// Read from the container's own interfaces and widened so a recreated Docker network still
+// matches: Docker's default 172.16-31 pool as a whole, anything else to its /16.
+// Only right when PortWarden runs on the host it manages; a remote host sees this machine's IP.
+const sourceRanges = () => {
+    const ranges = new Set();
+    for (const addrs of Object.values(os.networkInterfaces())) {
+        for (const a of addrs ?? []) {
+            if ((a.family !== 'IPv4' && a.family !== 4) || a.internal) continue;
+            const [o1, o2] = a.address.split('.').map(Number);
+            if (o1 === 172 && o2 >= 16 && o2 <= 31) ranges.add('172.16.0.0/12');
+            else if (o1 === 10 || (o1 === 192 && o2 === 168)) ranges.add(`${o1}.${o2}.0.0/16`);
+        }
+    }
+    return [...ranges];
+};
+
+// A ready-to-paste authorized_keys line: no shell, no forwarding, only the wrapper,
+// and only from this container's network
+export const getAuthorizedKeyLine = () => {
+    const publicKey = getManagedPublicKey();
+    if (!publicKey) return null;
+    const ranges = sourceRanges();
+    const from = ranges.length ? `from="${ranges.join(',')}",` : '';
+    return `restrict,${from}command="${SSH_WRAPPER_PATH}" ${publicKey}`;
 };
 
 // Protocols an inbound ALLOW rule opens, or [] if the rule isn't one for a single port
