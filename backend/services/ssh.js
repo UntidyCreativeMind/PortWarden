@@ -3,7 +3,8 @@ import db, { dataDir } from '../database.js';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { parsePort, parseRuleId, PROTOCOLS } from '../security.js';
+import { parsePort, parseRuleId } from '../security.js';
+import { planPortRules } from './ufwRules.js';
 
 // ssh2 is CommonJS, so its exports can't all be imported by name
 const { Client, utils: sshUtils } = ssh2;
@@ -66,12 +67,6 @@ export const getAuthorizedKeyLine = () => {
     const ranges = sourceRanges();
     const from = ranges.length ? `from="${ranges.join(',')}",` : '';
     return `restrict,${from}command="${SSH_WRAPPER_PATH}" ${publicKey}`;
-};
-
-// Protocols an inbound ALLOW rule opens, or [] if the rule isn't one for a single port
-export const ruleProtocols = (rule) => {
-    if (rule.action !== 'ALLOW' || rule.direction !== 'IN' || !/^\d+$/.test(rule.to)) return [];
-    return rule.protocol === 'Any' ? [...PROTOCOLS] : PROTOCOLS.filter(p => p === rule.protocol);
 };
 
 class SSHService {
@@ -184,6 +179,7 @@ class SSHService {
 
             let to = match[2].trim();
             const v6 = to.includes('(v6)');
+            const iface = to.match(/\s+on\s+(\S+)/)?.[1] || null;
             to = to.replace(/\(v6\)/g, '').replace(/\s+on\s+\S+/, '').trim();
 
             let port = to, protocol = 'Any';
@@ -198,6 +194,7 @@ class SSHService {
                 action: match[3],
                 direction: match[4] || 'IN',
                 from: match[5].trim(),
+                interface: iface,
                 v6
             });
         }
@@ -206,9 +203,8 @@ class SSHService {
     }
 
     // Make UFW allow exactly the requested protocols ({ tcp: bool, udp: bool }) for a port.
-    // Removes any ALLOW rules that open protocols that should now be blocked, then adds
-    // a rule for anything still missing. When both protocols are wanted, a single
-    // protocol-less rule (`ufw allow <port>`) is used instead of separate tcp/udp rules.
+    // New rules go in before old ones come out, so a failure partway can't cut off access
+    // that was meant to stay (such as SSH itself).
     async setPortRules(portValue, desired) {
         const port = parsePort(portValue);
         if (port === null) throw new Error('Invalid port');
@@ -216,38 +212,22 @@ class SSHService {
             tcp: desired?.tcp === true,
             udp: desired?.udp === true
         };
-        const wantBoth = want.tcp && want.udp;
 
         return this.withConnection(async (exec) => {
-            const { rules } = this.parseUFWStatus(await exec('sudo -n ufw status numbered'));
-            const portRules = rules.filter(r => parseInt(r.to) === port && ruleProtocols(r).length > 0);
+            const readRules = async () => this.parseUFWStatus(await exec('sudo -n ufw status numbered')).rules;
 
-            // Delete rules that open an unwanted protocol, highest number first so numbering stays valid.
-            // When allowing both, also fold unrestricted per-protocol rules into one combined rule
-            // (rules limited to a specific source are left alone).
-            const toDelete = portRules
-                .filter(r => ruleProtocols(r).some(p => !want[p])
-                    || (wantBoth && r.protocol !== 'Any' && r.from.startsWith('Anywhere')))
-                .sort((a, b) => b.id - a.id);
-            for (const rule of toDelete) {
-                const id = parseRuleId(rule.id);
-                if (id === null) continue;
+            let rules = await readRules();
+            const plan = planPortRules(rules, port, want);
+            for (const target of plan.add) {
+                await exec(`sudo -n ufw allow ${target}`);
+            }
+
+            // Adding rules renumbers the list, so read it again before deleting by number.
+            // Delete the highest number first so the remaining numbers stay valid.
+            if (plan.add.length > 0) rules = await readRules();
+            const ids = rules.filter(plan.shouldDelete).map(r => parseRuleId(r.id)).filter(id => id !== null);
+            for (const id of ids.sort((a, b) => b - a)) {
                 await exec(`sudo -n ufw --force delete ${id}`);
-            }
-
-            const remaining = portRules.filter(r => !toDelete.includes(r));
-            if (wantBoth) {
-                if (!remaining.some(r => r.protocol === 'Any')) {
-                    await exec(`sudo -n ufw allow ${port}`);
-                }
-                return;
-            }
-
-            const covered = new Set(remaining.flatMap(r => ruleProtocols(r)));
-            for (const proto of PROTOCOLS) {
-                if (want[proto] && !covered.has(proto)) {
-                    await exec(`sudo -n ufw allow ${port}/${proto}`);
-                }
             }
         });
     }

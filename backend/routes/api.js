@@ -1,7 +1,8 @@
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import db, { EDITABLE_SETTINGS } from '../database.js';
-import sshService, { ruleProtocols, getManagedPublicKey, getAuthorizedKeyLine, MANAGED_KEY_PATH } from '../services/ssh.js';
+import sshService, { getManagedPublicKey, getAuthorizedKeyLine, MANAGED_KEY_PATH } from '../services/ssh.js';
+import { ruleProtocols, isRestricted } from '../services/ufwRules.js';
 import dockerService from '../services/docker.js';
 import {
     hashPassword, verifyPassword, needsRehash, MIN_PASSWORD_LENGTH,
@@ -180,6 +181,8 @@ router.get('/ports', authenticate, async (req, res) => {
                     port,
                     listening: { tcp: false, udp: false },
                     allowed: { tcp: false, udp: false },
+                    // What each protocol is limited to; empty when it's open to everyone or blocked
+                    limitedTo: { tcp: [], udp: [] },
                     state: 'inactive',
                     processes: [],
                     docker: null,
@@ -221,6 +224,14 @@ router.get('/ports', authenticate, async (req, res) => {
             info.ufwRules.push(rule);
             for (const proto of ruleProtocols(rule)) info.allowed[proto] = true;
             if (info.state === 'inactive') info.state = 'ufw only';
+        }
+
+        for (const info of portMap.values()) {
+            for (const proto of PROTOCOLS) {
+                const rules = info.ufwRules.filter(r => ruleProtocols(r).includes(proto));
+                if (!rules.every(isRestricted)) continue;
+                info.limitedTo[proto] = [...new Set(rules.map(r => r.interface ? `${r.from} on ${r.interface}` : r.from))];
+            }
         }
 
         // Finalize for dashboard

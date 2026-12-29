@@ -626,6 +626,13 @@ tr:hover .edit-btn {
     border-color: rgba(46, 160, 67, 0.3);
 }
 
+.proto-on-limited {
+    color: #d29922;
+    background: rgba(210, 153, 34, 0.1);
+    border-color: rgba(210, 153, 34, 0.3);
+    white-space: nowrap;
+}
+
 .proto-off {
     color: var(--text-secondary);
     background: var(--bg-secondary);

@@ -35,6 +35,9 @@ const SECTIONS = [
     }
 ];
 
+// PortWarden manages the host over SSH on this port
+const SSH_PORT = 22;
+
 // Default protocol selection for a row: whatever is actually listening, or both if unknown
 const defaultSelection = (p) => {
     if (p.listening.tcp && !p.listening.udp) return 'tcp';
@@ -77,18 +80,24 @@ const loadSort = () => loadStored(
 
 const loadCollapsed = () => loadStored(COLLAPSED_STORAGE_KEY, (c) => c && typeof c === 'object', {});
 
-const ProtocolBadges = ({ flags, variant }) => (
+const ProtocolBadges = ({ flags, variant, limitedTo }) => (
     <div className="proto-badges">
-        {['tcp', 'udp'].map(proto => (
-            <span
-                key={proto}
-                className={`proto-badge ${flags[proto] ? `proto-on-${variant}` : 'proto-off'}`}
-                title={`${proto.toUpperCase()} ${flags[proto] ? (variant === 'allowed' ? 'allowed' : 'listening') : (variant === 'allowed' ? 'blocked' : 'not listening')}`}
-            >
-                {flags[proto] ? <Check size={12} /> : <X size={12} />}
-                {proto.toUpperCase()}
-            </span>
-        ))}
+        {['tcp', 'udp'].map(proto => {
+            const limits = flags[proto] ? limitedTo?.[proto] || [] : [];
+            const status = variant === 'allowed'
+                ? (flags[proto] ? 'allowed' : 'blocked')
+                : (flags[proto] ? 'listening' : 'not listening');
+            return (
+                <span
+                    key={proto}
+                    className={`proto-badge ${limits.length ? 'proto-on-limited' : flags[proto] ? `proto-on-${variant}` : 'proto-off'}`}
+                    title={`${proto.toUpperCase()} ${status}${limits.length ? ` only from: ${limits.join(', ')}` : ''}`}
+                >
+                    {flags[proto] ? <Check size={12} /> : <X size={12} />}
+                    {proto.toUpperCase()}{limits.length > 0 && ' limited'}
+                </span>
+            );
+        })}
     </div>
 );
 
@@ -211,6 +220,8 @@ const Dashboard = ({ onLogout }) => {
         const desired = action === 'allow'
             ? { tcp: p.allowed.tcp || sel.tcp, udp: p.allowed.udp || sel.udp }
             : { tcp: p.allowed.tcp && !sel.tcp, udp: p.allowed.udp && !sel.udp };
+        if (p.port === SSH_PORT && p.allowed.tcp && !desired.tcp
+            && !confirm('Block SSH (port 22)? PortWarden and anyone else who manages this host over SSH can be locked out. You may need physical or console access to undo this.')) return;
         setUfw(p.port, desired);
     };
 
@@ -302,7 +313,7 @@ const Dashboard = ({ onLogout }) => {
                 </td>
 
                 <td>
-                    <ProtocolBadges flags={p.allowed} variant="allowed" />
+                    <ProtocolBadges flags={p.allowed} variant="allowed" limitedTo={p.limitedTo} />
                 </td>
 
                 <td style={{ textAlign: 'right' }}>

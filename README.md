@@ -2,12 +2,16 @@
 
 A web dashboard for a Linux host that shows every listening port (host processes and Docker containers), whether UFW allows it over TCP, UDP or both, and lets you allow or block ports from the browser.
 
+![PortWarden dashboard with ports grouped into UFW Rules, Docker Published and Host Only](docs/screenshots/dashboard.png)
+
 ## Install (Portainer)
 
 1. In Portainer, go to **Stacks**, click **Add stack**, choose **Web editor**, and paste in [`docker-compose.yml`](docker-compose.yml). You don't need to set any environment variables.
 2. Deploy the stack.
 3. Open the `portwarden` container's **Logs** in Portainer. On first run it prints a generated password for the `admin` user.
 4. Open `http://<host>:9876`, log in as `admin`, and change the password under Settings.
+
+   ![PortWarden login page](docs/screenshots/login.png)
 
 The image is `ghcr.io/untidycreativemind/portwarden:latest`. GitHub Actions builds and publishes it on every push to `main`. To update, open the stack in Portainer and click **Update the stack** with **Re-pull image and redeploy** turned on.
 
@@ -18,6 +22,9 @@ Without Portainer, the same file works with `docker compose up -d`.
 PortWarden generates its own SSH key on first start and keeps it in its data volume. To let it connect to the host:
 
 1. In PortWarden, go to **Settings** and copy the **authorized_keys Line**. It is PortWarden's public key with the restrictions from step 2b already filled in, including the address range of PortWarden's own Docker network.
+
+   ![Settings page with host details, the authorized_keys line, password change and backup](docs/screenshots/settings.png)
+
 2. On the host, set up a dedicated user that can run only the exact commands PortWarden needs. This takes three layers, so a leaked key can do no more than change single-port UFW rules.
 
    **a. Create the user and install the command wrapper.** The wrapper is the only thing the key is allowed to run. It rejects anything that isn't one of PortWarden's own commands.
@@ -77,8 +84,9 @@ If PortWarden shows `command not allowed` or `Permission denied` after an update
   - **Host Only**: ports listening on the host with no UFW rule.
 - **Sort**: click any column header. Click again to reverse the order. The sort applies to all sections.
 - **Listening**: shows whether each port is listening on TCP, UDP or both.
-- **UFW Allowed**: shows which protocols UFW currently allows for the port.
-- **Allow / Block**: pick TCP, UDP or TCP + UDP, then click Allow or Block. Other protocols on that port are left alone.
+- **UFW Allowed**: shows which protocols UFW currently allows for the port. An amber **limited** badge means UFW allows it only from certain addresses or on one network interface. Hover over the badge to see which.
+- **Allow / Block**: pick TCP, UDP or TCP + UDP, then click Allow or Block. Other protocols on that port are left alone. Blocking TCP on port 22 asks for confirmation first, because it can lock PortWarden and you out of the host.
+- **Limited rules**: Allow always opens a port to everyone, but it never widens an existing limited rule. Block removes limited rules for the protocols you pick. If a single limited rule covers both TCP and UDP, PortWarden can't block just one of them: block both, or change the rule on the host.
 - **Manual entry**: the last row opens a port that isn't listening yet.
 
 ## Backup and restore
