@@ -19,7 +19,7 @@ Never put real ports, IP addresses, keys or container names in the README or scr
 
 ## Dependencies
 
-The Docker build installs exactly what the `package-lock.json` files list, so commit them with every dependency change. CI starts the image and logs in before publishing it.
+The Docker build installs exactly what the `package-lock.json` files list, so commit them with every dependency change. CI starts the image, logs in and tests SSH before publishing it, and runs the same checks on pull requests. Dependabot opens update pull requests monthly (`.github/dependabot.yml`).
 
 ## Regenerating screenshots
 

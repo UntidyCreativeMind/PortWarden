@@ -1,0 +1,25 @@
+# Opens pull requests for outdated dependencies. The image checks in
+# workflows/docker-publish.yml run on each one before it can be merged.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories: ['/backend', '/frontend', '/tools/screenshots']
+    schedule:
+      interval: monthly
+    groups:
+      # Small updates share one pull request; major ones each get their own
+      npm-minor:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']
