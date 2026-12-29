@@ -5,7 +5,7 @@ import sshService, { getManagedPublicKey, getAuthorizedKeyLine, MANAGED_KEY_PATH
 import { ruleProtocols, isRestricted } from '../services/ufwRules.js';
 import dockerService from '../services/docker.js';
 import {
-    hashPassword, verifyPassword, needsRehash, MIN_PASSWORD_LENGTH,
+    hashPassword, verifyPassword, needsRehash, passwordStamp, MIN_PASSWORD_LENGTH,
     parsePort, PROTOCOLS, loginRateLimit
 } from '../security.js';
 
@@ -14,6 +14,15 @@ const router = express.Router();
 const MAX_NAME_LENGTH = 64;
 const BACKUP_VERSION = 1;
 
+const issueToken = (username) => {
+    const user = db.getUser(username);
+    return jwt.sign(
+        { id: user.id, username: user.username, pwd: passwordStamp(user.password_hash) },
+        db.jwtSecret,
+        { expiresIn: '24h' }
+    );
+};
+
 // Auth middleware
 const authenticate = (req, res, next) => {
     const token = req.headers.authorization?.split(' ')[1];
@@ -21,11 +30,13 @@ const authenticate = (req, res, next) => {
 
     try {
         const decoded = jwt.verify(token, db.jwtSecret, { algorithms: ['HS256'] });
+        const user = db.getUser(decoded.username);
+        if (!user || decoded.pwd !== passwordStamp(user.password_hash)) throw new Error('Session ended');
         req.user = decoded;
-        next();
     } catch (err) {
-        res.status(401).json({ error: 'Invalid token' });
+        return res.status(401).json({ error: 'Invalid token' });
     }
+    next();
 };
 
 const cleanName = (name) => {
@@ -57,8 +68,7 @@ router.post('/login', (req, res) => {
         db.updatePassword(user.username, hashPassword(password));
     }
 
-    const token = jwt.sign({ id: user.id, username: user.username }, db.jwtSecret, { expiresIn: '24h' });
-    res.json({ token });
+    res.json({ token: issueToken(user.username) });
 });
 
 router.post('/change-password', authenticate, (req, res) => {
@@ -73,7 +83,7 @@ router.post('/change-password', authenticate, (req, res) => {
     }
 
     db.updatePassword(req.user.username, hashPassword(newPassword));
-    res.json({ success: true });
+    res.json({ success: true, token: issueToken(req.user.username) });
 });
 
 // --- SETTINGS ROUTES ---

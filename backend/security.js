@@ -30,6 +30,10 @@ export const verifyPassword = (password, stored) => {
 // True when the stored hash should be upgraded to the current iteration count
 export const needsRehash = (stored) => !stored.startsWith(`${PBKDF2_ITERATIONS}:`);
 
+// Ties a login token to the current password, so changing the password ends every session
+export const passwordStamp = (stored) =>
+    crypto.createHash('sha256').update(stored).digest('hex').slice(0, 32);
+
 export const MIN_PASSWORD_LENGTH = 8;
 
 // --- Input validation (everything that reaches a shell command goes through these) ---

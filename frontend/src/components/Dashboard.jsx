@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Shield, ShieldAlert, Server, Box, Edit2, Check, X, LogOut, Settings as SettingsIcon, ArrowUp, ArrowDown, ArrowUpDown, RefreshCw, AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import api from '../api';
 
 const PROTOCOL_OPTIONS = [

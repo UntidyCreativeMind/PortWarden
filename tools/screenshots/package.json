@@ -6,7 +6,7 @@
         "capture": "node capture.js"
     },
     "dependencies": {
-        "puppeteer-core": "^24.0.0",
-        "ssh2": "^1.15.0"
+        "puppeteer-core": "^26.3.0",
+        "ssh2": "^2.0.0"
     }
 }

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ArrowLeft, Save, AlertCircle, CheckCircle, Download, Upload, KeyRound, Copy } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import api from '../api';
 
 const Settings = () => {
@@ -107,11 +107,13 @@ const Settings = () => {
         setLoading(true);
 
         try {
-            await api.post('/change-password', {
+            const res = await api.post('/change-password', {
                 currentPassword: passwordForm.currentPassword,
                 newPassword: passwordForm.newPassword
             });
-            showResult(true, 'Password changed successfully!');
+            // The old token stopped working with the old password; carry on with the new one
+            localStorage.setItem('token', res.data.token);
+            showResult(true, 'Password changed. All other sessions have been logged out.');
             setPasswordForm({ currentPassword: '', newPassword: '', confirm: '' });
         } catch (err) {
             showResult(false, err.response?.data?.error || 'Failed to change password.');
@@ -207,10 +209,10 @@ const Settings = () => {
                                 value={settings.host_ip}
                                 onChange={handleChange}
                                 className="text-input"
-                                placeholder="172.17.0.1"
+                                placeholder="192.168.1.3"
                                 required
                             />
-                            <p className="input-hint">IP for SSH from within Docker (often 172.17.0.1)</p>
+                            <p className="input-hint">The server's LAN address, for example 192.168.1.3</p>
                         </div>
 
                         <div className="input-group">

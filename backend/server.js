@@ -16,6 +16,12 @@ app.disable('x-powered-by');
 // No CORS: the frontend is served from this same origin (and proxied by Vite in dev)
 app.use(express.json({ limit: '1mb' }));
 
+// Express 5 leaves req.body undefined when there's no JSON body
+app.use((req, res, next) => {
+    req.body ??= {};
+    next();
+});
+
 // Basic security headers
 app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -45,7 +51,7 @@ const frontendPath = path.join(__dirname, '../frontend/dist');
 
 app.use(express.static(frontendPath));
 
-app.get('*', (req, res) => {
+app.get('/{*path}', (req, res) => {
     res.sendFile(path.join(frontendPath, 'index.html'));
 });
 

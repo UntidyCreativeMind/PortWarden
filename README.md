@@ -104,6 +104,7 @@ Custom names are also stored in the `portwarden-data` Docker volume, so they sur
 
 - Login is rate-limited to 10 failed attempts per IP every 15 minutes.
 - Passwords are hashed with PBKDF2-SHA512 at 310,000 iterations. Hashes from older versions are upgraded the next time you log in.
+- Changing your password logs out every other session.
 - The token signing secret is randomly generated and stored in the data volume.
 - The SSH host key is pinned the first time PortWarden connects. If the key changes later, PortWarden refuses to connect until you click Reset in Settings.
 - The SSH password is never sent back to the browser.

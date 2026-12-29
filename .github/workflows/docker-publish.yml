@@ -20,18 +20,18 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE }}
           tags: |
@@ -40,7 +40,54 @@ jobs:
             type=ref,event=tag
             type=sha,format=short
 
-      - uses: docker/build-push-action@v6
+      # Start the image and check it responds before anything is published
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: portwarden:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test
+        run: |
+          docker run --rm portwarden:test npm test
+          docker run -d --name test -p 3001:3001 -e ADMIN_PASSWORD=smoke-test portwarden:test
+          curl -fsS --retry 15 --retry-delay 1 --retry-all-errors http://localhost:3001/api/health
+          curl -fsS http://localhost:3001/settings | grep -q 'id="root"'
+          curl -fsS -H 'Content-Type: application/json' -d '{"username":"admin","password":"smoke-test"}' \
+            http://localhost:3001/api/login | grep -q token
+
+      # Connect to a real OpenSSH server using the generated key and authorized_keys line
+      - name: SSH test
+        run: |
+          docker run --rm -i portwarden:test sh -e <<'EOF'
+          apk add -q openssh-server
+          ssh-keygen -A
+          printf '#!/bin/sh\necho "Status: active"\n' > /usr/local/bin/portwarden-ssh
+          chmod 755 /usr/local/bin/portwarden-ssh
+          mkdir -p -m 700 /root/.ssh
+          cat > ssh-test.mjs <<'JS'
+          import fs from 'fs';
+          import { execFileSync } from 'child_process';
+          import db from './database.js';
+          import ssh, { getAuthorizedKeyLine } from './services/ssh.js';
+          fs.writeFileSync('/root/.ssh/authorized_keys', getAuthorizedKeyLine() + '\n', { mode: 0o600 });
+          execFileSync('/usr/sbin/sshd');
+          db.updateSetting('host_ip', execFileSync('hostname', ['-i']).toString().trim().split(' ')[0]);
+          db.updateSetting('ssh_username', 'root');
+          const { active } = await ssh.getUFWStatus();
+          console.log('Connected over SSH, UFW active:', active);
+          process.exit(active ? 0 : 1);
+          JS
+          node ssh-test.mjs
+          EOF
+
+      - name: Container logs
+        if: failure()
+        run: docker logs test
+
+      - uses: docker/build-push-action@v7
         with:
           context: .
           push: true

@@ -17,14 +17,18 @@ Never put real ports, IP addresses, keys or container names in the README or scr
 
 `cd backend && npm test` checks how Allow/Block turns into UFW rules. Run it after changing `backend/services/ufwRules.js` or `ssh.js`.
 
+## Dependencies
+
+The Docker build installs exactly what the `package-lock.json` files list, so commit them with every dependency change. CI starts the image and logs in before publishing it.
+
 ## Regenerating screenshots
 
-Needs Node 20+ and Chrome (or set `CHROME_PATH` to another Chromium browser). Docker and a real host aren't needed: `tools/screenshots` runs a temporary copy of the app against a fake host.
+Needs Node 22.22+ (the Docker image uses 26) and Chrome (or set `CHROME_PATH` to another Chromium browser). Docker and a real host aren't needed: `tools/screenshots` runs a temporary copy of the app against a fake host.
 
 ```bash
-(cd backend && npm install)
-(cd frontend && npm install && npm run build)
-(cd tools/screenshots && npm install && npm run capture)
+(cd backend && npm ci)
+(cd frontend && npm ci && npm run build)
+(cd tools/screenshots && npm ci && npm run capture)
 ```
 
-Images are written to `docs/screenshots/`. If a change adds a host command, teach it to `tools/screenshots/fake-host.js` too. Don't commit `package-lock.json` files that these installs create unless the change is about dependencies.
+Images are written to `docs/screenshots/`. If a change adds a host command, teach it to `tools/screenshots/fake-host.js` too.
